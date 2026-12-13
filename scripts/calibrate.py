@@ -10,11 +10,15 @@ python scripts/calibrate.py --input data/raw/online_retail_II.csv --rows 1000 --
 import argparse
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.diagnostic.jsd_calculator import compute_jsd_distribution
 

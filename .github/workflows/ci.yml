@@ -1,80 +1,30 @@
 name: CI
 on: [push, pull_request]
 
-<<<<<<< HEAD
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install pytest
-    - name: Verify baseline manifest hash
-      run: |
-        python scripts/baseline_freezer.py --verify data/raw/online_retail_II.csv --manifest data/baselines/manifest.json
-    - name: Sample calibrate
-      run: |
-        python scripts/calibrate.py --input data/raw/online_retail_II.csv --rows 1000 --seed 42 --out config/frozen_thresholds.json
-    - name: Run tests
-      run: pytest -q
-    - name: Run replay checks
-      run: |
-        python scripts/replay_log.py --case replay-cases/benign.jsonl --expect-action OPEN
-        python scripts/replay_log.py --case replay-cases/adversarial.jsonl --expect-action THROTTLE
-    - name: Bench (optional)
-      run: python bench/latency_test.py
-=======
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: [3.10]
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-
+          python-version: "3.10"
+          cache: pip
       - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify frozen baseline
+        run: python -c 'from scripts.baseline_freezer import verify_baseline; verify_baseline("data/raw/online_retail_II.csv")'
+      - name: Run sample calibration
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          else
-            echo "requirements.txt missing. Please commit pinned requirements.txt to the repo."
-            exit 2
-          fi
-
-        # restore PEM secrets (optional)
-      - name: Restore runtime private/public key files from Secrets
-        if: ${{ secrets.DEV_PRIVATE_KEY_PEM && secrets.DEV_PUBLIC_KEY_PEM }}
-        shell: bash
-        env:
-          DEV_PRIVATE_KEY_PEM: ${{ secrets.DEV_PRIVATE_KEY_PEM }}
-          DEV_PUBLIC_KEY_PEM: ${{ secrets.DEV_PUBLIC_KEY_PEM }}
-        run: |
-          echo "$DEV_PRIVATE_KEY_PEM" > /tmp/dev_rsa.pem
-          chmod 600 /tmp/dev_rsa.pem || true
-          echo "$DEV_PUBLIC_KEY_PEM" > /tmp/dev_rsa.pub
-          chmod 644 /tmp/dev_rsa.pub || true
-          echo "DEV_PRIVATE_KEY_PATH=/tmp/dev_rsa.pem" >> $GITHUB_ENV
-          echo "DEV_PUBLIC_KEY_PATH=/tmp/dev_rsa.pub" >> $GITHUB_ENV
-
-      - name: Set PYTHONPATH to repo root
-        run: echo "PYTHONPATH=${{ github.workspace }}" >> $GITHUB_ENV
-
-      - name: Run calibrate (sample)
-        run: |
-          python scripts/calibrate.py --input data/raw/online_retail_II.csv --rows 1000 --seed 42 --out config/frozen_thresholds.json --n-bins 128 --n-bootstrap 200
-
+          mkdir -p config
+          python -m scripts.calibrate --input data/raw/online_retail_II.csv --rows 1000 --seed 42 --out config/frozen_thresholds.json --n-bins 128 --n-bootstrap 200
       - name: Run tests
-        run: pytest -q
-
+        run: python -m pytest -q
       - name: Run canonical replays
         run: |
           python scripts/replay_log.py --case replay-cases/benign.jsonl --expect-action OPEN
           python scripts/replay_log.py --case replay-cases/adversarial.jsonl --expect-action THROTTLE
-
->>>>>>> 8085f0d (chore(ci): stabilize signer/gate/audit/keys + deterministic calibrate + CI workflow + requirements)
+          python scripts/replay_log.py --case replay-cases/flash_crash.jsonl --expect-action HARD_LOCK

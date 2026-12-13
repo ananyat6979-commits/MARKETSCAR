@@ -8,11 +8,15 @@
 
 ## Project Status
 
-- ✅ **Phase 1:** Data & Baseline Freezing - COMPLETE
-- ⏳ **Phase 2:** Diagnostic Engine - PENDING
-- ⏳ **Phase 3:** Calibration - PENDING
-- ⏳ **Phase 4:** Policy Gate - PENDING
-- ⏳ **Phase 5:** Audit & Cryptographic Receipts - PENDING
+- **Phase 1:** Synthetic data generation and baseline freezing.
+- **Phase 2:** Jensen-Shannon divergence diagnostics and replay fixtures.
+- **Phase 3:** Calibration script and output tests.
+- **Phase 4:** Policy gate and integration tests.
+- **Phase 5:** Audit receipt schema, signing and serialization components.
+
+The canonical JSONL replays use explicit synthetic JSD scores to verify the
+policy actions and signed receipts. Use the calibration script to evaluate
+price distributions from a CSV baseline.
 - ⏳ **Phase 6:** AI Narrator (Amazon Bedrock) - PENDING
 - ⏳ **Phase 7:** UI/UX - PENDING
 - ⏳ **Phase 8:** QA Matrix - PENDING

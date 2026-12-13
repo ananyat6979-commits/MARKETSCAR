@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 """
-Replay a JSONL canonical case through the ReplayEngine and GateController
-and assert the produced decision.action matches expectation.
+Replay a JSONL policy fixture through GateController and check its final action.
+Each event supplies an explicit diagnostic value.
 
 Usage (CI):
 python scripts/replay_log.py --case replay-cases/benign.jsonl --expect-action OPEN
@@ -20,7 +20,6 @@ import os
 import tempfile
 from pathlib import Path
 
-from src.data.replay import ReplayEngine
 from src.gate.gate_controller import GateController
 from src.infra.crypto_signer import CryptoSigner
 from src.infra.keys import write_ephemeral_rsa_keypair
@@ -67,9 +66,13 @@ def parse_args():
 
 def load_case(path):
     events = []
-    with open(path, "r") as fh:
-        for ln in fh:
-            events.append(json.loads(ln.strip()))
+    with open(path, encoding="utf-8") as fh:
+        for line_number, line in enumerate(fh, start=1):
+            event = json.loads(line)
+            score = event.get("jsd_global")
+            if type(score) not in (float, int) or not 0 <= score <= 1:
+                raise ValueError(f"{path}:{line_number} requires jsd_global between 0 and 1")
+            events.append(event)
     return events
 
 
@@ -80,7 +83,11 @@ def main():
         print("Case not found:", case_path)
         raise SystemExit(2)
 
-    events = load_case(case_path)
+    try:
+        events = load_case(case_path)
+    except (ValueError, OSError) as exc:
+        print(f"Invalid replay fixture: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
 
     # small deterministic signer (uses CLI args, env keys, or ephemeral keys)
     signer = get_runtime_signer(priv_arg=args.priv, pub_arg=args.pub)
@@ -91,7 +98,7 @@ def main():
     # For each event in the case: feed it to gate.execute_pricing_action with context
     last_decision = None
     for ev in events:
-        context = {"jsd_global": ev.get("jsd_global", 0.0)}
+        context = {"jsd_global": ev["jsd_global"]}
         payload = {"sku": ev.get("sku"), "price": ev.get("price")}
         decision = gc.execute_pricing_action(
             "publish_price", payload, context=context
