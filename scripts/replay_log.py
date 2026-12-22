@@ -92,7 +92,7 @@ def main():
     # small deterministic signer (uses CLI args, env keys, or ephemeral keys)
     signer = get_runtime_signer(priv_arg=args.priv, pub_arg=args.pub)
     gc = GateController(
-        signer=signer, thresholds={"jsd_global_99": 0.99, "jsd_global_95": 0.5}
+        signer=signer, thresholds={"jsd_lock": 0.99, "jsd_throttle": 0.5}
     )
 
     # For each event in the case: feed it to gate.execute_pricing_action with context

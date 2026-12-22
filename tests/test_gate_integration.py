@@ -39,10 +39,10 @@ def test_gate_hard_lock_blocks_and_receipt_verifies(tmp_path, monkeypatch):
 
     signer = CryptoSigner()  # will read env
     gc = GateController(
-        signer=signer, thresholds={"jsd_global_99": 0.0}
+        signer=signer, thresholds={"jsd_throttle": 0.0, "jsd_lock": 0.0}
     )  # force HARD_LOCK
 
-    # call through gate with empty diagnostics -> context can set jsd, but threshold 0 -> HARD_LOCK
+    # an empty context has no score, so the gate must lock
     payload = {"sku_id": "SKU-123", "new_price": 10.0}
     decision = gc.execute_pricing_action("publish_price", payload, context={})
 
