@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-set -e
-if [ -z "$1" ]; then
+set -euo pipefail
+if [ -z "${1:-}" ]; then
   echo "Usage: $0 <path-to-real-uci-csv>"
   exit 2
 fi

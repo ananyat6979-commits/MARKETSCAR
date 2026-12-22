@@ -6,12 +6,12 @@
   "properties": {
     "id":{"type":"string"},
     "timestamp_iso":{"type":"string","format":"date-time"},
-    "previous_hash":{"type":"string"},
-    "diagnostic":{"type":"object"},
+    "previous_hash":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+    "diagnostic":{"type":"object","required":["jsd_global","reason"],"properties":{"jsd_global":{"type":["number","null"],"minimum":0,"maximum":1},"reason":{"type":"string"}}},
     "policy_snapshot_id":{"type":"string"},
     "action_requested":{"type":"string"},
-    "action_taken":{"type":"string","enum":["OPEN","THROTTLE","HARD_LOCK","OVERRIDE"]},
-    "decision_hash":{"type":"string"},
+    "action_taken":{"type":"string","enum":["OPEN","THROTTLE","HARD_LOCK"]},
+    "decision_hash":{"type":"string","pattern":"^[0-9a-f]{64}$"},
     "signer_public_key":{"type":"string"},
     "signature":{"type":"string"},
     "metadata":{"type":"object"}

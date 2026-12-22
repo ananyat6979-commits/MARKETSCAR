@@ -46,15 +46,12 @@ def generate_rsa_keypair(
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )
 
-    with open(priv_path, "wb") as fh:
+    # Created with owner-only permissions, so the key is never readable by others, not even briefly.
+    priv_path.unlink(missing_ok=True)
+    with open(os.open(priv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
         fh.write(priv_bytes)
     with open(pub_path, "wb") as fh:
         fh.write(pub_bytes)
-
-    try:
-        os.chmod(priv_path, 0o600)
-    except Exception:
-        pass
 
     return str(priv_path), str(pub_path)
 

@@ -8,6 +8,7 @@ python scripts/calibrate.py --input data/raw/online_retail_II.csv --rows 1000 --
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -21,6 +22,11 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.diagnostic.jsd_calculator import compute_jsd_distribution
+
+THROTTLE_PERCENTILE = 99  # about 1 ordinary window in 100 is throttled
+LOCK_SHIFTS = (0.6, 1 / 0.6)  # a fall to 60% of usual prices, or the matching rise, must lock
+LOCK_PERCENTILE = 1  # in 99 of 100 windows
+REPORT_SHIFTS = (0.1, 0.4, 0.6, 0.8, 0.9, 1.1, 1.25, 1.5, 2.0, 10.0)
 
 
 def parse_args():
@@ -56,10 +62,10 @@ def parse_args():
         "--n-bootstrap", type=int, default=200, help="Bootstrap iterations"
     )
     p.add_argument(
-        "--sample-size",
+        "--window-size",
         type=int,
-        default=None,
-        help="Sample size per bootstrap (None => full length)",
+        default=200,
+        help="Consecutive prices the live gate scores at a time",
     )
     p.add_argument(
         "--price-col",
@@ -126,37 +132,58 @@ def main():
 
     price_col = _detect_price_column(df, args.price_col)
 
-    # Compute deterministic JSD distribution using provided knobs
-    jsd_vals = compute_jsd_distribution(
-        df,
-        seed=args.seed,
-        price_col=price_col,
-        n_bootstrap=args.n_bootstrap,
-        sample_size=args.sample_size,
-        n_bins=args.n_bins,
-        bw=args.bw,
-    )
-    jsd_arr = np.array(jsd_vals, dtype=float)
+    if len(df) < 10 * args.window_size:
+        print(f"ERROR: {len(df)} rows is too few for windows of {args.window_size}; need at least 10 times as many")
+        raise SystemExit(2)
 
-    p95 = float(np.percentile(jsd_arr, 95))
-    p99 = float(np.percentile(jsd_arr, 99))
+    def window_scores(shift: float) -> np.ndarray:
+        return np.array(
+            compute_jsd_distribution(
+                df,
+                seed=args.seed,
+                price_col=price_col,
+                n_bootstrap=args.n_bootstrap,
+                sample_size=args.window_size,
+                n_bins=args.n_bins,
+                bw=args.bw,
+                contiguous=True,
+                shift=shift,
+            )
+        )
+
+    throttle = float(np.percentile(window_scores(1.0), THROTTLE_PERCENTILE))
+    lock = float(min(np.percentile(window_scores(s), LOCK_PERCENTILE) for s in LOCK_SHIFTS))
+    if throttle >= lock:
+        print(f"ERROR: ordinary windows score up to {throttle:.6f} and a large price move only {lock:.6f}; use a larger --window-size")
+        raise SystemExit(3)
+
+    shift_report = {}
+    for shift in REPORT_SHIFTS:
+        scores = window_scores(shift)
+        shift_report[f"{shift:g}"] = {
+            "throttle_or_lock": round(float(np.mean(scores >= throttle)), 3),
+            "lock": round(float(np.mean(scores >= lock)), 3),
+        }
 
     out = {
         "seed": int(args.seed),
         "price_col": price_col,
-        "sample_size": int(len(df)),
-        "percentiles": {"95": p95, "99": p99},
+        "rows": int(len(df)),
+        "window_size": int(args.window_size),
+        "n_bins": int(args.n_bins),
+        "bw": args.bw,
+        "baseline_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
+        "thresholds": {"jsd_throttle": throttle, "jsd_lock": lock},
+        "share_of_windows_flagged_by_price_shift": shift_report,
         "calibration_timestamp_utc": datetime.utcnow().isoformat() + "Z",
-        "notes": "Calibration produced by compute_jsd_distribution (KDE/histogram fallback).",
+        "notes": "Windows of consecutive rows scored against the whole baseline. Shift results use the same data as the thresholds.",
     }
 
     with open(args.out, "w") as fh:
         json.dump(out, fh, indent=2)
 
     print(f"WROTE: {args.out}")
-    print(
-        f"seed={args.seed} price_col={price_col} sample_size={len(df)} p95={p95:.6f} p99={p99:.6f}"
-    )
+    print(f"seed={args.seed} price_col={price_col} rows={len(df)} throttle={throttle:.6f} lock={lock:.6f}")
 
 
 if __name__ == "__main__":

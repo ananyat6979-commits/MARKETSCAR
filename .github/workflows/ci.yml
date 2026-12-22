@@ -20,7 +20,7 @@ jobs:
       - name: Run sample calibration
         run: |
           mkdir -p config
-          python -m scripts.calibrate --input data/raw/online_retail_II.csv --rows 1000 --seed 42 --out config/frozen_thresholds.json --n-bins 128 --n-bootstrap 200
+          python -m scripts.calibrate --input data/raw/online_retail_II.csv --rows 10000 --seed 42 --out config/frozen_thresholds.json --n-bins 128 --n-bootstrap 200
       - name: Run tests
         run: python -m pytest -q
       - name: Run canonical replays
