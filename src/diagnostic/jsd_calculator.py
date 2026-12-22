@@ -115,6 +115,59 @@ def _kde_pmf(
     return _histogram_pmf_from_edges(grid_edges, samples)
 
 
+def usable_prices(column) -> np.ndarray:
+    """Baseline prices without blanks and accounting entries (real retail exports hold negative adjustments)."""
+    prices = column.dropna().astype(float).values
+    return prices[np.isfinite(prices) & (prices >= 0)]
+
+
+class PriceBaseline:
+    """A frozen price distribution that later windows of prices are scored against.
+
+    Prices beyond the grid go into one bin on each side. Without them a price far outside anything
+    seen before would leave the grid empty and look closer to the baseline than it is."""
+
+    def __init__(
+        self,
+        prices,
+        n_bins: int = 128,
+        bw: Optional[float] = None,
+        log_transform: bool = True,
+    ):
+        self.bw = bw
+        self.log_transform = log_transform
+        values = self._transform(prices)
+        # Construct fixed edges for bins using robust quantiles (avoid extreme tails)
+        lo, hi = np.percentile(values, [0.5, 99.5])
+        if hi <= lo:
+            lo, hi = float(values.min()), float(values.max())
+        pad = max(1e-6, (hi - lo) * 0.1)
+        self.edges = np.linspace(lo - pad, hi + pad, num=int(n_bins) + 1)
+        self.pmf = self._pmf(values)
+
+    def _transform(self, prices) -> np.ndarray:
+        values = np.asarray(prices, dtype=float)
+        if values.size == 0:
+            raise ValueError("no prices to score")
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError("prices must be finite and not negative")
+        return np.log1p(values) if self.log_transform else values
+
+    def _pmf(self, values: np.ndarray) -> np.ndarray:
+        below = values < self.edges[0]
+        above = values > self.edges[-1]
+        inside = values[~below & ~above]
+        body = np.zeros(len(self.edges) - 1)
+        if inside.size:
+            body = _kde_pmf(self.edges, inside, bw=self.bw) * (inside.size / values.size)
+        return np.concatenate([[below.mean()], body, [above.mean()]])
+
+    def score(self, prices) -> float:
+        """JSD in [0, 1] between a window of prices and the baseline."""
+        jsd = _jsd_from_pmfs(self.pmf, self._pmf(self._transform(prices)))
+        return float(max(0.0, min(1.0, jsd)))
+
+
 def compute_jsd_distribution(
     df,
     seed: int = 42,
@@ -124,9 +177,11 @@ def compute_jsd_distribution(
     n_bins: int = 128,
     bw: Optional[float] = None,
     log_transform: bool = True,
+    contiguous: bool = False,
+    shift: float = 1.0,
 ) -> List[float]:
     """
-    Compute a distribution of JSD values by bootstrapping.
+    Compute a distribution of JSD values by resampling windows of the baseline.
 
     Parameters
     ----------
@@ -146,6 +201,10 @@ def compute_jsd_distribution(
       Bandwidth for gaussian_kde (if scipy available); if None, gaussian_kde default used.
     log_transform : bool
       Whether to apply log1p transform to prices to reduce heavy tails.
+    contiguous : bool
+      Take runs of consecutive rows, as a live window would be, instead of random rows.
+    shift : float
+      Multiply the sampled prices, to see what a known price move scores.
     """
     import pandas as pd
 
@@ -157,39 +216,22 @@ def compute_jsd_distribution(
             f"price column '{price_col}' not found in DataFrame (cols: {list(df.columns)})"
         )
 
-    prices = df[price_col].dropna().astype(float).values
-    if log_transform:
-        prices = np.log1p(prices)
-
+    prices = usable_prices(df[price_col])
     if prices.size == 0:
         return [0.0] * int(n_bootstrap)
 
     rng = np.random.RandomState(int(seed))
     n = int(sample_size) if sample_size is not None else len(prices)
 
-    # Construct fixed edges for bins using robust quantiles (avoid extreme tails)
-    lo, hi = np.percentile(prices, [0.5, 99.5])
-    if hi <= lo:
-        lo = float(prices.min())
-        hi = float(prices.max())
-    pad = max(1e-6, (hi - lo) * 0.1)
-    grid_edges = np.linspace(lo - pad, hi + pad, num=int(n_bins) + 1)
-
-    # Baseline PMF (anchor)
-    baseline = prices.copy()
-    p_baseline = _kde_pmf(grid_edges, baseline, bw=bw)
+    baseline = PriceBaseline(prices, n_bins=n_bins, bw=bw, log_transform=log_transform)
 
     jsd_vals: List[float] = []
-    for i in range(int(n_bootstrap)):
-        idx = rng.randint(0, len(prices), size=n)
-        sample = prices[idx]
-        try:
-            q_sample = _kde_pmf(grid_edges, sample, bw=bw)
-            jsd = _jsd_from_pmfs(p_baseline, q_sample)
-        except Exception:
-            # If something unexpected occurs, record max distance conservatively (1.0)
-            jsd = 1.0
-        jsd = float(max(0.0, min(1.0, jsd)))
-        jsd_vals.append(jsd)
+    for _ in range(int(n_bootstrap)):
+        if contiguous:
+            start = rng.randint(0, len(prices) - n + 1)
+            sample = prices[start : start + n]
+        else:
+            sample = prices[rng.randint(0, len(prices), size=n)]
+        jsd_vals.append(baseline.score(sample * shift))
 
     return jsd_vals
