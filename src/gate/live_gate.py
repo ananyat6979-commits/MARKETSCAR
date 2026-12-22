@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional, Sequence
 
 import pandas as pd
 
+from src.audit.audit_logger import AuditLogger
 from src.diagnostic.jsd_calculator import PriceBaseline, usable_prices
 from src.gate.gate_controller import GateController
 from src.infra.crypto_signer import CryptoSigner
@@ -21,7 +22,13 @@ class LiveGate:
         self.window_size = window_size
 
     @classmethod
-    def from_frozen(cls, baseline_csv: str, thresholds_path: str, signer: Optional[CryptoSigner] = None) -> "LiveGate":
+    def from_frozen(
+        cls,
+        baseline_csv: str,
+        thresholds_path: str,
+        signer: Optional[CryptoSigner] = None,
+        log: Optional[AuditLogger] = None,
+    ) -> "LiveGate":
         """Load the thresholds and the exact baseline file they were calibrated on."""
         cfg = json.loads(Path(thresholds_path).read_text(encoding="utf-8"))
         raw = Path(baseline_csv).read_bytes()
@@ -29,7 +36,7 @@ class LiveGate:
             raise ValueError(f"{baseline_csv} is not the baseline these thresholds were calibrated on")
         prices = usable_prices(pd.read_csv(baseline_csv, nrows=cfg["rows"])[cfg["price_col"]])
         baseline = PriceBaseline(prices, n_bins=cfg["n_bins"], bw=cfg["bw"])
-        return cls(baseline, GateController(signer, cfg["thresholds"]), cfg["window_size"])
+        return cls(baseline, GateController(signer, cfg["thresholds"], log), cfg["window_size"])
 
     def execute_pricing_action(self, action_type: str, payload: Dict[str, Any], recent_prices: Sequence[float]) -> Dict[str, Any]:
         """A window that is short, or holds a price that cannot be scored, has no score, so the gate locks."""

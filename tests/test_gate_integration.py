@@ -49,5 +49,5 @@ def test_gate_hard_lock_blocks_and_receipt_verifies(tmp_path, monkeypatch):
     assert decision["action"] == "HARD_LOCK"
 
     receipt = decision["receipt"]
-    # verify signature over canonicalized payload (CryptoSigner accepts dict)
-    assert signer.verify(receipt["payload"], receipt["signature"]) is True
+    assert receipt["action_taken"] == "HARD_LOCK"
+    assert signer.verify(receipt["decision_hash"].encode(), receipt["signature"]) is True

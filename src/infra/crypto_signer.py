@@ -17,9 +17,12 @@ import binascii
 import os
 from typing import Optional, Union
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
     load_pem_private_key,
     load_pem_public_key,
 )
@@ -92,11 +95,21 @@ class CryptoSigner:
                 "Public key not loaded. Set DEV_PUBLIC_KEY_PATH or pass public_key_path to CryptoSigner()."
             )
         payload_bytes = self._to_bytes(payload)
-        sig = binascii.unhexlify(signature_hex)
         try:
+            sig = binascii.unhexlify(signature_hex)
             self._pub.verify(
                 sig, payload_bytes, padding.PKCS1v15(), hashes.SHA256()
             )
             return True
-        except Exception:
+        except (InvalidSignature, TypeError, ValueError):
             return False
+
+    def public_key_pem(self) -> str:
+        """The public half of the signing key, so a receipt says which key signed it."""
+        if not self._priv:
+            raise RuntimeError("Private key not loaded.")
+        return (
+            self._priv.public_key()
+            .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+            .decode("ascii")
+        )

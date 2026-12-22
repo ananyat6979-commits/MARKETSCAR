@@ -6,15 +6,19 @@ Returns decision dict:
 {
   "action": "OPEN"|"THROTTLE"|"HARD_LOCK",
   "diagnostics": {...},
-  "receipt": {"payload": {...}, "signature": "<hex>"}
+  "receipt": {...}   # see schemas/audit_receipt.schema.json
 }
 """
 
+import hashlib
 import math
-import time
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from src.audit.audit_logger import GENESIS, AuditLogger, decision_hash
 from src.infra.crypto_signer import CryptoSigner
+from src.utils.canonical import canonical_bytes
 
 
 def _unit(value: Any) -> Optional[float]:
@@ -34,9 +38,12 @@ class GateController:
         self,
         signer: Optional[CryptoSigner] = None,
         thresholds: Optional[Dict[str, float]] = None,
+        log: Optional[AuditLogger] = None,
     ):
         self.signer = signer or CryptoSigner()
         self.thresholds = dict(thresholds or {})
+        self.log = log
+        self.policy_id = hashlib.sha256(canonical_bytes(self.thresholds)).hexdigest()
 
     def _decide(self, score: Any) -> Tuple[str, str]:
         """Return (action, reason). OPEN needs a valid score below two valid thresholds."""
@@ -62,23 +69,32 @@ class GateController:
         """
         Execute a governed action (entrypoint).
         context may contain diagnostic values (e.g., {"jsd_global": 0.92})
-        Returns: {"action":..., "diagnostics":..., "receipt": {"payload":..., "signature": "<hex>"}}
+        Returns: {"action":..., "diagnostics":..., "receipt":...}
+
+        With a log, the receipt is stored before the decision is returned. If it cannot be stored,
+        this raises and the caller has no approval to act on.
         """
         score = context.get("jsd_global")
         action, reason = self._decide(score)
         diagnostics = {"jsd_global": _unit(score), "reason": reason}
 
-        receipt_payload = {
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "action_type": action_type,
-            "payload": payload,
-            "action": action,
-            "diagnostics": diagnostics,
-        }
+        def build(previous_hash: str) -> Dict[str, Any]:
+            receipt: Dict[str, Any] = {
+                "id": str(uuid.uuid4()),
+                "timestamp_iso": datetime.now(timezone.utc).isoformat(),
+                "previous_hash": previous_hash,
+                "diagnostic": diagnostics,
+                "policy_snapshot_id": self.policy_id,
+                "action_requested": action_type,
+                "action_taken": action,
+                "signer_public_key": self.signer.public_key_pem(),
+                "metadata": {"payload": payload},
+            }
+            receipt["decision_hash"] = decision_hash(receipt)
+            receipt["signature"] = self.signer.sign(receipt["decision_hash"].encode("ascii"))
+            return receipt
 
-        # Sign receipt payload (CryptoSigner accepts dict and will canonicalize)
-        sig = self.signer.sign(receipt_payload)
-        receipt = {"payload": receipt_payload, "signature": sig}
+        receipt = self.log.append(build) if self.log else build(GENESIS)
 
         return {
             "action": action,
