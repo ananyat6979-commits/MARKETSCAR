@@ -268,3 +268,7 @@ Replace synthetic data by:
 #     - name: Set DEV_PRIVATE_KEY_PATH
 #       run: echo "DEV_PRIVATE_KEY_PATH=/tmp/dev_rsa.pem" >> $GITHUB_ENV
 # - For local dev use src/infra/keys.generate_rsa_keypair(...) to produce ephemeral keys.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
