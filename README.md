@@ -9,14 +9,10 @@
 ## Project Status
 
 - **Phase 1:** Synthetic data generation and baseline freezing.
-- **Phase 2:** Jensen-Shannon divergence diagnostics and replay fixtures.
-- **Phase 3:** Calibration script and output tests.
-- **Phase 4:** Policy gate and integration tests.
-- **Phase 5:** Audit receipt schema, signing and serialization components.
-
-The canonical JSONL replays use explicit synthetic JSD scores to verify the
-policy actions and signed receipts. Use the calibration script to evaluate
-price distributions from a CSV baseline.
+- **Phase 2:** Jensen-Shannon divergence between live price windows and the frozen baseline.
+- **Phase 3:** Thresholds calibrated on ordinary windows and on known price shifts.
+- **Phase 4:** Policy gate that locks on anything it cannot judge.
+- **Phase 5:** Signed, hash-chained audit receipts.
 - ⏳ **Phase 6:** AI Narrator (Amazon Bedrock) - PENDING
 - ⏳ **Phase 7:** UI/UX - PENDING
 - ⏳ **Phase 8:** QA Matrix - PENDING
@@ -29,7 +25,7 @@ price distributions from a CSV baseline.
 A **circuit breaker for algorithmic pricing systems** that:
 
 - Detects when market behavior diverges from statistical baselines
-- Physically blocks or throttles automated pricing actions under risk
+- Answers OPEN, THROTTLE or HARD_LOCK before a price is published. Your pricing code must obey the answer
 - Generates cryptographically signed audit receipts
 - Uses AI ONLY to explain decisions (never to make them)
 
@@ -92,6 +88,35 @@ A **circuit breaker for algorithmic pricing systems** that:
 
 ---
 
+## How the Gate Decides
+
+1. `scripts/calibrate.py` scores windows of 200 consecutive baseline prices against the whole baseline.
+   THROTTLE starts where only 1 ordinary window in 100 scores. HARD_LOCK starts where 99 in 100 windows
+   score after prices fall to 60% of normal, or rise by the matching factor.
+2. `LiveGate` scores the latest 200 prices with the same method. It refuses to load thresholds that were
+   calibrated on a different baseline file.
+3. A short window, a missing, negative or non-finite price, or an invalid threshold gives HARD_LOCK.
+4. The receipt is signed, linked to the one before it and stored before the decision is returned.
+
+What the calibration on the synthetic sample shows (first 10,000 rows, seed 42, same data as the thresholds):
+
+| Every price multiplied by | THROTTLE or HARD_LOCK | HARD_LOCK |
+|---------------------------|-----------------------|-----------|
+| 0.4                       | 100%                  | 100%      |
+| 0.6                       | 100%                  | 99%       |
+| 0.8                       | 80%                   | 1%        |
+| 0.9                       | 14%                   | 0%        |
+| 1.1                       | 7%                    | 0%        |
+| 1.25                      | 71%                   | 2%        |
+| 1.5                       | 100%                  | 67%       |
+| 2.0                       | 100%                  | 100%      |
+
+**Limits.** The gate looks at the spread of all prices together. It mostly misses moves of 10%, and a change in
+one product among many. A change in which products sell can look like a price change. These figures come from
+synthetic data, so calibrate on your own before relying on them.
+
+---
+
 ## Key Principles
 
 ### 1. DIAGNOSIS ≠ POLICY
@@ -110,7 +135,7 @@ A **circuit breaker for algorithmic pricing systems** that:
 
 ### 4. MONITORING ≠ INTERVENTION
 - Detection alone is useless
-- System must physically block execution
+- A decision without a stored receipt is never returned
 
 ### 5. NO SILENT FAILURES
 - Every decision generates cryptographic receipt
@@ -132,8 +157,8 @@ git
 
 ```bash
 # Clone repository
-git clone https://github.com/your-org/marketscar.git
-cd marketscar
+git clone https://github.com/ananyat6979-commits/MARKETSCAR.git
+cd MARKETSCAR
 
 # Install dependencies
 pip install -r requirements.txt
@@ -144,15 +169,14 @@ python3 scripts/generate_synthetic_data.py
 # Freeze baseline with SHA256 hash
 python3 scripts/baseline_freezer.py
 
-# Verify installation
-python3 tests/test_phase1.py
-```
+# Calibrate the thresholds
+python3 scripts/calibrate.py --input data/raw/online_retail_II.csv --out config/frozen_thresholds.json
 
-**Expected output:**
-```
-============================================================
-✓ ALL TESTS PASSED
-============================================================
+# Replay a 60% price crash through the gate
+python3 scripts/replay_log.py --case replay-cases/flash_crash.jsonl --expect-action HARD_LOCK
+
+# Run the tests
+python3 -m pytest -q
 ```
 
 ---
@@ -171,10 +195,10 @@ marketscar/
 ├── src/
 │   ├── data/                   # Data layer
 │   │   └── replay.py          # Event streamer
-│   ├── diagnostics/           # Statistical engine (Phase 2)
+│   ├── diagnostic/            # Drift score (Phase 2)
 │   ├── gate/                  # Policy enforcement (Phase 4)
-│   ├── audit/                 # Cryptographic logging (Phase 5)
-│   └── ui/                    # Dashboard (Phase 7)
+│   ├── audit/                 # Receipt chain (Phase 5)
+│   └── infra/                 # Signing keys
 │
 ├── scripts/
 │   ├── generate_synthetic_data.py
@@ -182,11 +206,10 @@ marketscar/
 │   └── calibrate.py           # Threshold tuning (Phase 3)
 │
 ├── tests/
-│   └── test_phase1.py         # Unit tests
+│   └── test_*.py
 │
 ├── config/
-│   ├── policy_config.json     # Business rules
-│   └── frozen_thresholds.json # Statistical thresholds
+│   └── frozen_thresholds.json # Written by calibrate.py, not committed
 │
 ├── docs/
 │   └── PHASE1_README.md       # Detailed docs
@@ -197,7 +220,7 @@ marketscar/
 
 ---
 
-## Current Capabilities (Phase 1)
+## Data and Replay (Phase 1)
 
 ### Data Provenance ✅
 - Deterministic synthetic data generation (UCI-compatible)
@@ -211,11 +234,8 @@ marketscar/
 - Time-window extraction (14-day baselines)
 - Adversarial scenario injection
 
-### Test Coverage ✅
-- 11 unit tests passing
-- Hash determinism verified
-- Tamper detection validated
-- Bit-for-bit reproducibility proven
+### Tests
+- Run in CI on every push, with a calibration and three replays from raw prices
 
 ---
 
@@ -231,7 +251,7 @@ https://archive.ics.uci.edu/ml/machine-learning-databases/00502/online_retail_II
 Replace synthetic data by:
 1. Download UCI dataset in environment with network access
 2. Convert to CSV: `data/raw/online_retail_II.csv`
-3. Re-run baseline freezer: `python3 scripts/baseline_freezer.py`
+3. Freeze and calibrate it: `scripts/upgrade_to_production.sh data/raw/online_retail_II.csv`
 4. Update manifest hash in deployment pipeline
 
 ---
@@ -241,8 +261,8 @@ Replace synthetic data by:
 | Property           | Guarantee                                    |
 |--------------------|----------------------------------------------|
 | Determinism        | Same input → same output (bit-for-bit)       |
-| Tamper Detection   | Any modification detected via hash mismatch  |
-| Auditability       | Every decision logged with cryptographic sig |
+| Tamper Detection   | Edited, removed or reordered receipts break the chain. A cut-off tail needs the last hash kept elsewhere |
+| Auditability       | With an `AuditLogger`, every decision is signed and stored |
 | Reproducibility    | Third parties can verify baselines           |
 | Conservative       | False abstentions > false approvals          |
 
