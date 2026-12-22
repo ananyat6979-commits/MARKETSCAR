@@ -14,6 +14,7 @@ Output: data/baselines/manifest.json
 - Schema validation
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -115,13 +116,15 @@ def compute_baseline_statistics(df):
     return stats
 
 
-def freeze_baseline(csv_path, source_url=None):
+def freeze_baseline(csv_path, source_url=None, manifest_path=None, note=None):
     """
     Create immutable baseline manifest.
 
     Args:
         csv_path: Path to raw CSV data
         source_url: URL where data was acquired (None for synthetic)
+        manifest_path: Where to write the manifest (default: data/baselines/manifest.json)
+        note: Free text about the source
 
     Returns:
         manifest dict
@@ -171,7 +174,8 @@ def freeze_baseline(csv_path, source_url=None):
         "source": {
             "url": source_url or "SYNTHETIC_DATA",
             "type": "synthetic" if source_url is None else "real",
-            "note": (
+            "note": note
+            or (
                 "Production deployment must use real UCI Online Retail II dataset"
                 if source_url is None
                 else None
@@ -182,13 +186,14 @@ def freeze_baseline(csv_path, source_url=None):
     }
 
     # Save manifest
-    BASELINES_DIR.mkdir(parents=True, exist_ok=True)
+    manifest_path = Path(manifest_path or MANIFEST_PATH)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(MANIFEST_PATH, "w") as f:
+    with open(manifest_path, "w") as f:
         json.dump(manifest, f, indent=2, default=str)
 
     print(f"\n✓ Baseline frozen successfully")
-    print(f"  Manifest saved to: {MANIFEST_PATH}")
+    print(f"  Manifest saved to: {manifest_path}")
 
     return manifest
 
@@ -223,10 +228,15 @@ def verify_baseline(csv_path, manifest_path=MANIFEST_PATH):
         sys.exit(0)
 
 
-def main():
+def main(argv=None):
     """Freeze baseline data and verify"""
-
-    csv_path = RAW_DIR / "online_retail_II.csv"
+    p = argparse.ArgumentParser(description="Freeze a baseline CSV into a manifest and verify it")
+    p.add_argument("--input", type=Path, default=RAW_DIR / "online_retail_II.csv")
+    p.add_argument("--out", type=Path, default=MANIFEST_PATH, help="Manifest path")
+    p.add_argument("--source-url", help="Where the data came from (leave out for synthetic data)")
+    p.add_argument("--note", help="Free text about the source")
+    args = p.parse_args(argv)
+    csv_path = args.input
 
     if not csv_path.exists():
         print(f"ERROR: Data file not found: {csv_path}")
@@ -234,7 +244,7 @@ def main():
         return 1
 
     # Freeze baseline
-    manifest = freeze_baseline(csv_path, source_url=None)
+    manifest = freeze_baseline(csv_path, source_url=args.source_url, manifest_path=args.out, note=args.note)
 
     print("\n" + "=" * 60)
     print("MANIFEST SUMMARY")
@@ -254,7 +264,7 @@ def main():
     print("VERIFICATION TEST")
     print("=" * 60)
 
-    verify_baseline(csv_path)
+    verify_baseline(csv_path, args.out)
 
     print("=" * 60)
 
